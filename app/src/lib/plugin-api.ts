@@ -11,6 +11,14 @@ export type { Item, Encoding, Split, E16Motion }
 /** One motion of a skeleton, as the Skeletons tab lists it: `offset` the hex key it is asked for by, `addr` what the list shows, `count` the frames it plays. */
 export interface MotionRef { offset: string; addr: string; frames: number; bones: number; count: number }
 
+/** One motion of an object tree the core found (the Models tab plays it on that tree): where it is (`file` and `offset`, which is also what a name
+ * of it is kept by), `frames` it plays, `kinds` the keys it carries joined by + (position, angle, scale), `moving` how many nodes have more than one key. */
+export interface TreeMotionRef { file: string; offset: number; frames: number; kinds: string; moving: number }
+
+/** A tree motion's keys: per object of the tree, in the tree's own order (an object, its children, then its siblings), one list per kind it has keys
+ * for; a key is its frame, then its values (position and scale: x, y, z; angle: x, y, z with 0x10000 a turn). An object with no list keeps its own value. */
+export type TreeKeys = { kind: 'position' | 'angle' | 'scale'; keys: number[][] }[][]
+
 /** A row of the decomp map's [images] section: file, offset (hex), kind, width, height, format (0 ARGB1555, 1 RGB565, 2 ARGB4444), type (hex, the PVRT data type: 1 twiddled, ...), bytes, name.
  * kind `raw` is a bare PowerVR texture (no PVRT header) at that offset of the file's bytes as the game sees them. */
 export type ImageRow = Record<string, string>
@@ -49,6 +57,8 @@ export interface GamePlugin {
   motions?: () => {                               // the Skeletons tab, for a rig whose motion file the plugin reads (the rig says format e16)
     list?: (disc: DiscView, file: string) => Promise<MotionRef[] | null>             // the motions of a file this game stores in a way of its own; null: not one of its files, the core reads it
     at?: (disc: DiscView, file: string, offset: number) => Promise<E16Motion | null> // one of them as 16-bit Euler keys, which the core poses with the rig's pose program
+    tree?: (disc: DiscView, file: string, offset: number, nodes: number) => Promise<TreeMotionRef[] | null>   // the Models tab: the motions of the object tree the core found at `offset` of `file` (`nodes` objects), stored in a way of this game's own, added to those the core finds; null: none
+    treeKeys?: (disc: DiscView, file: string, offset: number, nodes: number) => Promise<TreeKeys | null>   // one of them (its file and offset), as keys for a tree of `nodes` objects
   }
   textures?: () => {                              // the textures of the Models and Textures tabs
     rows?: (disc: DiscView) => Promise<TextureRow[]>   // the textures of the models the core finds, where the map does not give them: which file, which number, where the pixels are and how they are stored

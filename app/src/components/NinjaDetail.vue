@@ -6,7 +6,7 @@ import DetailHead from './DetailHead.vue'
 import Viewport from './Viewport.vue'
 import UiSelect from './ui/UiSelect.vue'
 import UiIconButton from './ui/UiIconButton.vue'
-import { S, byId, canRename, loadMesh, ninjaFrame, ninjaMotions, renameModel, type NinjaFrame, type NinjaMotion } from '../state'
+import { S, built, byId, canRename, loadMesh, ninjaFrame, ninjaMotions, renameModel, renameMotion, type NinjaFrame, type NinjaMotion } from '../state'
 import { store } from '../lib/store'
 import { css, type Viewer } from '../lib/viewer'
 import type { Item } from '../lib/dcgs'
@@ -37,7 +37,15 @@ const playing = ref(false)
 const posed = shallowRef<NinjaFrame | null>(null)
 const motion = computed(() => motions.value.find((x) => x.key === motionKey.value) || null)
 const last = computed(() => (motion.value ? motion.value.frames - 1 : 0))
-const label = (x: NinjaMotion) => '#' + (motions.value.indexOf(x) + 1) + ' · ' + x.frames + ' frames'
+// A motion is named by its file and offset (the decomp's `motion` rules), as the Skeletons tab names its own.
+const place = (key: string) => { const cut = key.lastIndexOf(':'); return { file: key.slice(0, cut).toUpperCase(), offset: Number(key.slice(cut + 1)).toString(16) } }
+const motionName = (key: string) => { const p = place(key); return built.value.motionNames.get(p.file + ':' + p.offset) || '' }
+const label = (x: NinjaMotion) => '#' + (motions.value.indexOf(x) + 1) + (motionName(x.key) ? '  ' + motionName(x.key) : '') + ' · ' + x.frames + ' frames'
+function renameCurrent() {
+  if (!motionKey.value) return
+  const p = place(motionKey.value)
+  renameMotion(p.file, p.offset, motionName(motionKey.value) || '#' + (motions.value.findIndex((x) => x.key === motionKey.value) + 1))
+}
 
 watch(id, async (mid) => {
   stop(); posed.value = null; base.value = null; motions.value = []; motionKey.value = ''; frame.value = 0; S.bone = null
@@ -133,6 +141,9 @@ const readout = (tris: number) => joints.value.length + ' bones · ' + tris.toLo
               <UiSelect v-model="motionKey" class="vp-motion" aria-label="Motion" :disabled="!motions.length">
                 <option v-for="x in motions" :key="x.key" :value="x.key">{{ label(x) }}</option>
               </UiSelect>
+              <UiIconButton v-if="canRename" variant="ghost" title="Rename this motion" aria-label="Rename this motion" :disabled="!motionKey" @click="renameCurrent">
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 2.5l3 3L6 13H3v-3z"/></svg>
+              </UiIconButton>
               <input class="vp-scrub" type="range" min="0" :max="last" :value="frame" :disabled="!motion" aria-label="Frame" @input="scrub">
               <span class="vp-frame mono">{{ frame + 1 }} / {{ last + 1 }}</span>
               <label class="vp-repeat"><input v-model="repeat" type="checkbox"> Repeat</label>

@@ -130,3 +130,85 @@ export function find(d: Uint8Array): { base: number; trees: Tree[] } {
   }
   return { base, trees }
 }
+
+const REACH = 4 << 20        // a link of an offset-linked tree is looked for this far around its object
+const STARTS = 256           // the most containers of offset-linked trees taken from one stretch
+
+const lowerBound = (a: number[], x: number) => { let lo = 0, hi = a.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (a[mid] < x) lo = mid + 1; else hi = mid } return lo }
+
+/** Every tree whose links are offsets from the start of a container inside d (an archive entry the game loads anywhere and
+ * turns into addresses itself), with where its container starts; no knowledge of the container. The same objects and models
+ * as find, a link a multiple of 4 inside the file. Where each container starts is found by voting: a child or sibling offset
+ * of a plausible object, taken from the place of another plausible object, is a start; every start with 3 votes or more that
+ * holds a tree of two objects or more whose models are valid under it is a container, which ends where the next one starts.
+ * The twin of the skill's find_offset_trees. */
+export function findOffset(d: Uint8Array): (Tree & { start: number })[] {
+  const n = d.length >> 2, size = d.length
+  if (n < 16) return []
+  const v = new DataView(d.buffer, d.byteOffset, d.byteLength)
+  const w = (i: number) => v.getUint32(i * 4, true)
+  const link = (x: number) => x === 0 || ((x & 3) === 0 && x >= 0x10 && x < size)
+  const scale = (x: number) => x >= 0x3A800000 && x <= 0x447A0000
+  const cand: number[] = [], empty: number[] = []
+  for (let i = 0; i < n - 12; i++) {
+    if (w(i) > 0x3FF || !(link(w(i + 1)) && link(w(i + 11)) && link(w(i + 12)))) continue
+    if (!(scale(w(i + 8)) && scale(w(i + 9)) && scale(w(i + 10)))) continue
+    if ([2, 3, 4].some((k) => (w(i + k) & 0x7F800000) === 0x7F800000)) continue
+    if (w(i + 1) || w(i + 11) || w(i + 12)) cand.push(i * 4)
+    else empty.push(i * 4)
+  }
+  if (cand.length < 2) return []
+  const places = [...cand, ...empty].sort((x, y) => x - y)
+  const votes = new Map<number, number>()
+  for (const o of cand) {
+    const lo = lowerBound(places, o - REACH), hi = lowerBound(places, o + REACH + 1)
+    for (const ptr of [w(o / 4 + 11), w(o / 4 + 12)]) {
+      if (!ptr) continue
+      for (let k = lo; k < hi; k++) {
+        const b = places[k] - ptr
+        if (b >= 0 && b <= o && (b & 3) === 0) votes.set(b, (votes.get(b) || 0) + 1)
+      }
+    }
+  }
+  const under = (start: number, end: number) => {             // the trees among the objects of [start, end) when the container starts at start
+    const good = new Map<number, [number, number, number]>()
+    for (let k = lowerBound(cand, start), e = lowerBound(cand, end); k < e; k++) {
+      const o = cand[k], m = w(o / 4 + 1)
+      if (m === 0 || modelRadius(d, m + start, -start) !== null) good.set(o, [m, w(o / 4 + 11), w(o / 4 + 12)])
+    }
+    for (let k = lowerBound(empty, start), e = lowerBound(empty, end); k < e; k++) good.set(empty[k], [0, 0, 0])
+    for (let changed = true; changed;) {
+      changed = false
+      for (const [o, [, ch, sb]] of [...good]) {
+        if ((ch && !good.has(ch + start)) || (sb && !good.has(sb + start))) { good.delete(o); changed = true }
+      }
+    }
+    const referenced = new Set<number>()
+    for (const [, ch, sb] of good.values()) { if (ch) referenced.add(ch + start); if (sb) referenced.add(sb + start) }
+    const found: (Tree & { start: number })[] = []
+    for (const o of [...good.keys()].sort((x, y) => x - y)) {
+      if (referenced.has(o)) continue
+      let nodes = 0, models = 0, radius = 0
+      const todo = [o], seen = new Set<number>()
+      while (todo.length) {
+        const x = todo.pop()!
+        if (seen.has(x)) continue
+        seen.add(x)
+        const [m, ch, sb] = good.get(x)!
+        nodes++
+        if (m) { models++; radius = Math.max(radius, modelRadius(d, m + start, -start)!) }
+        if (ch) todo.push(ch + start)
+        if (sb) todo.push(sb + start)
+      }
+      if (models && nodes >= 2) found.push({ offset: o, nodes, radius, start })
+    }
+    return found
+  }
+  // two containers of the same layout: the objects of the second are valid under the first one's start too (their links land
+  // on the first one's objects). So a container ends where the next one that holds trees starts
+  const ranked = [...votes].map(([b, c], i) => ({ b, c, i })).sort((x, y) => y.c - x.c || x.i - y.i).slice(0, STARTS)
+  const starts = ranked.filter((x) => x.c >= 3 && under(x.b, size).length).map((x) => x.b).sort((x, y) => x - y)
+  const out: (Tree & { start: number })[] = []
+  starts.forEach((s, k) => out.push(...under(s, k + 1 < starts.length ? starts[k + 1] : size)))
+  return out.sort((x, y) => x.offset - y.offset)
+}

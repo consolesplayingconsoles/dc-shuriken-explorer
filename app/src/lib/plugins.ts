@@ -1,7 +1,7 @@
 // The game plugins found in app/src/games/<product number>/index.ts, picked by the product number (and version) the disc's IP.BIN states. A plugin
 // that throws is skipped, so the tab shows what the core found.
 import type { Item } from './dcgs'
-import type { DiscView, E16Motion, Encoding, GamePlugin, ImageRow, MotionRef, Split, TaggedNode, TextStrategy, TextureRow } from './plugin-api'
+import type { DiscView, E16Motion, Encoding, GamePlugin, ImageRow, MotionRef, Split, TaggedNode, TextStrategy, TextureRow, TreeKeys, TreeMotionRef } from './plugin-api'
 
 const found = import.meta.glob<{ default: GamePlugin }>('../games/*/index.ts', { eager: true })
 const all = new Map<string, GamePlugin>(Object.entries(found).map(([path, m]) => [path.split('/')[2].toUpperCase(), m.default]))
@@ -77,4 +77,22 @@ export async function motionList(product: string | undefined, version: string | 
 export async function motionAt(product: string | undefined, version: string | undefined, disc: DiscView, file: string, offset: number): Promise<E16Motion | null> {
   const p = pluginFor(product, version)
   try { const f = p && p.motions ? p.motions().at : undefined; return f ? await f(disc, file, offset) : null } catch (e) { console.warn('plugin', p && p.name, 'motion', e); return null }
+}
+
+/** Does the game's plugin read motions for object trees? (Asked once a disc, so a game without one costs nothing per tree.) */
+export function readsTreeMotions(product: string | undefined, version?: string): boolean {
+  const p = pluginFor(product, version)
+  try { return !!(p && p.motions && p.motions().tree) } catch { return false }
+}
+
+/** The motions the game's plugin has for an object tree the core found (none when it has no reader or the tree is not one of its own). */
+export async function treeMotions(product: string | undefined, version: string | undefined, disc: DiscView, file: string, offset: number, nodes: number): Promise<TreeMotionRef[]> {
+  const p = pluginFor(product, version)
+  try { const f = p && p.motions ? p.motions().tree : undefined; return (f && await f(disc, file, offset, nodes)) || [] } catch (e) { console.warn('plugin', p && p.name, 'tree motions', e); return [] }
+}
+
+/** The keys of one of them. */
+export async function treeMotionKeys(product: string | undefined, version: string | undefined, disc: DiscView, file: string, offset: number, nodes: number): Promise<TreeKeys | null> {
+  const p = pluginFor(product, version)
+  try { const f = p && p.motions ? p.motions().treeKeys : undefined; return f ? await f(disc, file, offset, nodes) : null } catch (e) { console.warn('plugin', p && p.name, 'tree motion', e); return null }
 }

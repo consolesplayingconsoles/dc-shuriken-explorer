@@ -2,7 +2,7 @@
 // and kept once. A tree's address is that of the file's first byte (its stretch's address minus where the stretch starts), so
 // one address serves the whole file. The twin of the skill's ModelScan / scan_buffer.
 import { Words, findModels, header } from './nlmodel'
-import { find as findTrees } from './objtree'
+import { find as findTrees, findOffset as findOffsetTrees } from './objtree'
 import { find as findNinja, type Found as Ninja } from './ninja'
 import { STRETCH, starts as stretchStarts } from './stretch'
 import { pressedBlocks } from './pressed'
@@ -49,6 +49,10 @@ export class ModelScan {
     for (const t of tr.trees) {
       const at = start + t.offset
       if (!this.trees.has(at)) this.trees.set(at, { offset: at, nodes: t.nodes, radius: t.radius, base: tr.base - start })
+    }
+    for (const t of findOffsetTrees(raw)) {                    // links counted from a container's start: the file's first byte is that far below address 0
+      const at = start + t.offset
+      if (!this.trees.has(at)) this.trees.set(at, { offset: at, nodes: t.nodes, radius: t.radius, base: -(start + t.start) })
     }
     for (const m of findNinja(raw)) {
       const at = start + m.offset

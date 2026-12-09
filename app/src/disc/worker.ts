@@ -7,7 +7,7 @@ import { mesh as ninjaMesh, meshRaw, type Found as Ninja } from './ninja'
 import { find as findNinjaMotions, findImages as findMotionImages, imageKeys, keys as motionKeys } from './njmotion'
 import { poseAt } from './ninjapose'
 import { decompress } from './prs'
-import { fileDecoder, imageRows, motionAt as pluginMotionAt, motionList as pluginMotionList, textureRows } from '../lib/plugins'
+import { fileDecoder, imageRows, motionAt as pluginMotionAt, motionList as pluginMotionList, readsTreeMotions, textureRows, treeMotionKeys, treeMotions } from '../lib/plugins'
 import { blockAt } from './pressed'
 import { find as findPictures, type Found as Pic } from './pictures'
 import { find as findSounds } from './sounds'
@@ -106,6 +106,7 @@ const found_ninja: { id: string; file: string; objects: number }[] = []
 const found_motions: { file: string; nodes: number }[] = []
 const found_trees: { id: string; file: string; objects: number }[] = []
 const setMotions = new Map<string, Set<string>>()              // set -> the files of it that hold motions
+const pluginTreeMotions = new Map<string, import('../lib/plugin-api').TreeMotionRef[]>()   // tree id -> the motions the game's plugin has for it
 
 // The models a scan found in the file `fn`, added to the list the page shows.
 function take(fn: string, scan: ModelScan, list: object[]) {
@@ -188,7 +189,22 @@ function rigsFor(pairs: [string, string][]): { id: string; motions: number }[] {
   }
   add(found_ninja, setOf)
   add(found_trees.filter((t) => t.objects > 1), own)            // one node has no joints: a tree of one object is a model, not a skeleton
+  for (const [id, list] of pluginTreeMotions) {                 // and the trees the game's plugin has motions for
+    const r = rigs.find((x) => x.id === id)
+    if (r) r.motions += list.length; else rigs.push({ id, motions: list.length })
+  }
   return rigs
+}
+
+// The motions the game's plugin has for the object trees found (a game whose plugin reads none is not asked tree by tree).
+async function askPluginTreeMotions() {
+  pluginTreeMotions.clear()
+  if (!readsTreeMotions(gameProduct, gameVersion)) return
+  for (const t of found_trees) {
+    if (t.objects < 2) continue
+    const x = trees.get(t.id)!, list = await treeMotions(gameProduct, gameVersion, discView(), x.file, x.offset, x.nodes)
+    if (list.length) pluginTreeMotions.set(t.id, list)
+  }
 }
 
 async function scanDisc(skipPictures: boolean, skipSounds: boolean) {
@@ -228,6 +244,7 @@ async function scanDisc(skipPictures: boolean, skipSounds: boolean) {
       take(fn, scan, list)
     } catch { continue }
   }
+  await askPluginTreeMotions()
   rigs.push(...rigsFor([]))                                    // by file sets; the decomp's rules are added by rigsFor later
   const sounds: object[] = []
   if (!skipSounds) {
@@ -393,6 +410,7 @@ const OPS: Record<string, (...a: never[]) => Promise<unknown>> = {
         if (m.nodes === objects) out.push({ key: mf + ':' + m.offset, frames: m.frames, kinds: m.kinds.join('+'), moving: m.moving })
       }
     }
+    for (const m of pluginTreeMotions.get(id) || []) out.push({ key: m.file + ':' + m.offset, frames: m.frames, kinds: m.kinds, moving: m.moving })
     return out
   },
   // The model posed at a frame of one of its motions: the vertices, normals and where each object sits.
@@ -402,9 +420,11 @@ const OPS: Record<string, (...a: never[]) => Promise<unknown>> = {
     const cut = motion.lastIndexOf(':'), mfile = motion.slice(0, cut), offset = Number(motion.slice(cut + 1))
     if (!poses.has(motion)) {
       if (poses.size > 64) poses.clear()
-      const d = await fileBytes(mfile), k = motionKeys(d.subarray(offset)) || imageKeys(d, offset)
-      if (!k) throw new Error('No such motion.')
-      poses.set(motion, k.nodes)
+      const mine = (pluginTreeMotions.get(id) || []).some((x) => x.file === mfile && x.offset === offset)     // one the game's plugin reads
+      const nodes = mine ? await treeMotionKeys(gameProduct, gameVersion, discView(), mfile, offset, t ? t.nodes : n!.m.objects) : null
+      const d = nodes ? null : await fileBytes(mfile), k = d ? motionKeys(d.subarray(offset)) || imageKeys(d, offset) : null
+      if (!nodes && !k) throw new Error('No such motion.')
+      poses.set(motion, nodes || k!.nodes)
     }
     const pose = poseAt(poses.get(motion)!, frame)
     const m = n ? ninjaMesh((await fileBytes(n.file)).subarray(n.m.offset, n.m.offset + n.m.size), 0, pose) : meshRaw(await fileBytes(t!.file), t!.offset, t!.base, pose)
