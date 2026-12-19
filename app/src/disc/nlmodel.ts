@@ -92,7 +92,7 @@ export function mesh(W: Words, m: Found): Mesh {
   const fin = (x: number) => (Number.isFinite(x) ? x : 0)            // a vertex the data gives none for is 0
   for (const r of m.records) {
     const strips = parseRecord(W, r)!, index: number[] = []
-    for (const { ents } of strips) {
+    for (const { flags, ents } of strips) {
       const base = new Map<number, number>(), ids: number[] = []
       for (const en of ents) {
         const key = en.v ? en.word : en.target
@@ -105,10 +105,11 @@ export function mesh(W: Words, m: Found): Mesh {
         }
         ids.push(base.get(key)!)
       }
-      for (let k = 0; k + 2 < ids.length; k++) {
+      const list = (flags & 8) !== 0                                 // separate triangles, three vertices each, instead of a strip
+      for (let k = 0; k + 2 < ids.length; k += list ? 3 : 1) {
         const a = ids[k], b = ids[k + 1], c = ids[k + 2]
         if (a === b || b === c || a === c) continue
-        if (k % 2 === 0) index.push(a, b, c); else index.push(b, a, c)
+        if (list || k % 2 === 0) index.push(a, b, c); else index.push(b, a, c)
       }
     }
     pieces.push({ texture: W.i[r + 8], tsp: W.w[r + 2], list: W.w[r] >> 24 & 7, index })

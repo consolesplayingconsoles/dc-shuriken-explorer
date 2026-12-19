@@ -56,7 +56,7 @@ export function decode(data: Uint8Array, at: number, w: number, h: number, dt: n
   }
   if (dt === 2) {
     if (opt.end !== undefined) p = opt.end - 2 * w * h
-    else { let off = 6, s = 2; while (s < w) { off += s * s * 2; s *= 2 } p += off }
+    else p += mipStart(data, at, w, pf === 3 ? null : L)
   }
   if (p + 2 * w * h > data.length) return null
   if (pf === 3) return yuv422(data, p, w, h, dt)
@@ -69,6 +69,26 @@ export function decode(data: Uint8Array, at: number, w: number, h: number, dt: n
     }
   }
   return new Uint8ClampedArray(out.buffer)
+}
+
+// Where the full-size level of a bare mipmapped texture starts, with no header to say where the data ends. The levels follow each other from
+// 1x1 up, after a gap of 2 bytes (as PVR files store them) or 6 (as the chip reads them). The gap is the one where the full-size level,
+// averaged four pixels at a time, is closest to the level before it; 2 when that does not tell.
+function mipStart(data: Uint8Array, at: number, w: number, L: Uint32Array | null): number {
+  let full = 0
+  for (let s = 1; s < w; s *= 2) full += 2 * s * s
+  const n = w * w / 4, half = full - 2 * n
+  const apart = (gap: number) => {
+    const a = at + gap + full, b = at + gap + half
+    if (a + 8 * n > data.length) return Infinity
+    let sum = 0
+    for (let i = 0; i < n; i++) {
+      const c = L![u16(data, b + 2 * i)], q = [0, 1, 2, 3].map((k) => L![u16(data, a + 2 * (4 * i + k))])
+      for (let sh = 0; sh < 24; sh += 8) sum += Math.abs(q.reduce((t, v) => t + (v >> sh & 255), 0) / 4 - (c >> sh & 255))
+    }
+    return sum
+  }
+  return (L && apart(6) < apart(2) ? 6 : 2) + full
 }
 
 // YUV422: two pixels share their colour. Of each pair of 16-bit words (after the untwiddling the other formats get) the first holds
